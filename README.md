@@ -429,9 +429,12 @@ Further details are available in the [AI Usage Disclosure](AI_USAGE.md).
 
 ## 18. Deployment
 
-The application is designed for deployment on Vercel.
+InvoiceGuard has been successfully deployed on Vercel.
 
-Deployment status: Pending.
+**Live Demo:** [InvoiceGuard](https://invoice-guard-girwwph74-ash-0745.vercel.app/)
+
+The application is intended for demonstration purposes.
+Only fictional invoice documents should be uploaded.
 
 ## 19. Author
 
