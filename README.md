@@ -1,7 +1,8 @@
-
 # InvoiceGuard
 
 ### AI-Assisted Invoice Extraction and Deterministic Verification
+
+**[Live demo](https://invoice-guard-girwwph74-ash-0745.vercel.app/)** | [Verification log](VERIFICATION_LOG.md) | [Questions & assumptions](QUESTIONS_AND_ASSUMPTIONS.md) | [AI usage](AI_USAGE.md)
 
 ## 1. Problem Statement
 
@@ -21,7 +22,7 @@ Instead of relying entirely on AI, the application separates invoice processing 
 - Deterministic software verifies the extracted information.
 - A human clerk reviews and approves the invoice.
 
-The application does not automatically initiate payments.
+Approved information can be exported as CSV to reduce manual data re-entry. The application does not automatically initiate payments.
 
 ## 3. Key Features
 
@@ -34,9 +35,11 @@ The application does not automatically initiate payments.
 | Automatic Revalidation | Recalculates verification results whenever extracted information is modified |
 | Arithmetic Verification | Independently checks line items, subtotals and grand totals |
 | Date Normalization | Supports multiple common date formats and detects ambiguous dates |
-| Duplicate Detection | Identifies previously approved invoices using file hashes and invoice identifiers |
+| Duplicate Detection | Blocks identical files and repeated supplier/invoice identities; warns about similar identifiers and matching supplier/date/amount/currency |
 | Human Approval | Requires explicit human confirmation before recording approval |
 | Approval History | Maintains previously approved invoice records locally |
+| CSV Export | Downloads approved invoice data, including line items and approval timestamps |
+| Spreadsheet Safety | Escapes CSV fields and mitigates formula injection |
 | Automated Testing | Uses Vitest to verify deterministic application logic |
 
 ## 4. Technology Stack
@@ -53,7 +56,7 @@ The application does not automatically initiate payments.
 | CSS | User interface styling |
 | Vitest | Automated unit testing |
 | Git and GitHub | Version control and source code management |
-| Vercel | Intended application deployment platform |
+| Vercel | Application hosting |
 
 ## 5. System Architecture
 
@@ -74,6 +77,7 @@ flowchart TD
     J -->|Confirmed| K[Record Approval]
     K --> L[Local Approval History]
     L --> G
+    L --> M[Download Approved CSV]
 ```
 
 ### AI Extraction Layer
@@ -107,7 +111,7 @@ These rules do not require additional AI API calls.
 
 The clerk can compare extracted information with the original document, correct mistakes and review verification results.
 
-Approval requires explicit human confirmation.
+Approval requires explicit human confirmation. Editing a field resets that confirmation, and the verification checks run again before approval.
 
 ## 6. Verification Logic
 
@@ -170,12 +174,29 @@ Dates are normalized internally for validation.
 
 ### Duplicate Detection
 
-InvoiceGuard uses two approaches to identify duplicate invoices:
+InvoiceGuard compares each invoice with the available local approval history using four deterministic checks.
 
-1. File fingerprinting using SHA-256 to identify identical uploaded files.
-2. Invoice identity comparison using supplier and invoice identifiers to identify potential duplicates even when the document file has changed.
+| Check | Example | Outcome |
+|---|---|---|
+| Exact file fingerprint (SHA-256) | Previously approved PDF uploaded again | Block |
+| Same normalized supplier and invoice number | The same invoice saved as a different PDF | Block |
+| Similar invoice identifiers | INV-104 vs INV-1O4, or INV-104 vs INV-00104 | Warning |
+| Same supplier, unambiguous invoice date, amount and currency | A different invoice number with the same payment details | Warning |
 
-Previously approved invoices are checked against the available local approval history.
+The similarity check normalizes commonly confused characters (O/0, I/1 and L/1) and leading zeros for comparison only. It does not modify the actual invoice number. Date-based matching uses ISO-normalized dates and skips ambiguous or invalid dates. Confirmed matches are checked before heuristic matches.
+
+Potential duplicates may represent legitimate purchases, so they require human investigation rather than automatic rejection. Exact matching and similarity checks are limited to records in the current browser; they cannot guarantee council-wide duplicate prevention.
+
+### CSV Export
+
+The clerk can download a CSV from Approval History. It includes supplier name, invoice number, dates, currency, line-item details, monetary values and approval timestamps. Only approved records are included.
+
+- Each row represents one line item. Invoice-level totals repeat across line items and must not be summed as separate payments.
+- Unambiguous dates are normalized to ISO format. Older records with unsupported dates retain their stored value.
+- CSV values are quoted and embedded quotation marks are escaped. Formula-like text is prefixed to reduce spreadsheet formula-injection risk; spreadsheet behavior can vary.
+- Export takes place in the browser and does not require another AI API call.
+
+The CSV is a generic transfer format, not a payment instruction or a validated import mapping for any particular accounting system.
 
 ## 7. Verification Outcomes
 
@@ -215,6 +236,10 @@ Floating-point numbers can introduce precision errors.
 
 Converting monetary amounts into integer minor units reduces these errors when comparing invoice amounts.
 
+### Why use heuristic warnings and CSV export?
+
+Near matches may reveal OCR mistakes or resubmitted invoices, but they can also be legitimate. Warnings balance duplicate-payment prevention against unnecessary rejection. CSV export reduces the need to retype approved data without assuming the council uses a specific accounting system.
+
 ## 9. Project Structure
 
 ```text
@@ -235,12 +260,15 @@ invoiceguard-web/
 │   ├── dates.ts
 │   ├── validate.ts
 │   ├── duplicates.ts
-│   └── ledger.ts
+│   ├── ledger.ts
+│   └── csv.ts
 ├── tests/
-│   └── validate.test.ts
+│   ├── validate.test.ts
+│   └── enhancements.test.ts
 ├── test-invoices/
 ├── docs/
 ├── ground-truth.json
+├── .env.example
 ├── QUESTIONS_AND_ASSUMPTIONS.md
 ├── VERIFICATION_LOG.md
 ├── AI_USAGE.md
@@ -259,11 +287,13 @@ invoiceguard-web/
 | normalize.ts | Normalizes monetary values and other inputs |
 | dates.ts | Parses and validates invoice dates |
 | validate.ts | Performs deterministic verification |
-| duplicates.ts | Checks for duplicate invoices |
+| duplicates.ts | Performs exact and heuristic duplicate checks |
 | ledger.ts | Manages local approval history |
+| csv.ts | Generates CSV from approved records, normalizes dates and escapes fields |
 | route.ts | Handles server-side document extraction requests |
 | page.tsx | Manages user interaction and displays verification results |
-| validate.test.ts | Contains automated verification tests |
+| validate.test.ts | Contains automated verification and approval-verdict tests |
+| enhancements.test.ts | Tests enhanced duplicate detection and CSV generation |
 
 ## 10. Local Installation
 
@@ -276,12 +306,12 @@ invoiceguard-web/
 
 ### Clone the repository
 
-Clone this repository using Git and navigate into the project directory.
+Clone this repository using its GitHub URL and navigate into the project directory.
 
 ### Install dependencies
 
 ```bash
-npm install
+npm ci
 ```
 
 ### Configure environment variables
@@ -290,6 +320,8 @@ Create a file named `.env.local` in the project root.
 
 ```env
 GEMINI_API_KEY=your_api_key_here
+# Optional: override the default Gemini model in lib/extract.ts
+# GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 A Gemini API key can be obtained from Google AI Studio.
@@ -320,6 +352,7 @@ For Windows PowerShell environments with script execution restrictions, use `npm
 8. Confirm human review.
 9. Record the invoice approval.
 10. Check approval history for previously approved invoices.
+11. Download approved invoice records as CSV when needed.
 
 ## 12. Testing and Verification
 
@@ -330,22 +363,27 @@ InvoiceGuard was tested using automated unit tests and fictional invoice documen
 Run the following command:
 
 ```bash
-npx vitest run tests/validate.test.ts
+npx vitest run
 ```
 
 Windows PowerShell alternative:
 
 ```powershell
-npx.cmd vitest run tests/validate.test.ts
+npx.cmd vitest run
 ```
 
-### Executed Test Results
+### Automated Test Coverage
 
-| Testing Category | Total | Passed | Failed |
-|---|---:|---:|---:|
-| Automated Unit Tests | 11 | 11 | 0 |
-| Document-Level Test Scenarios | 9 | 9 | 0 |
-| Total | 20 | 20 | 0 |
+| Testing Category | Test Cases |
+|---|---:|
+| Original invoice verification | 11 |
+| Enhanced duplicate detection | 7 |
+| CSV export | 7 |
+| Total automated tests | 25 |
+
+The original verification run recorded 11/11 passing tests. Nine original fictional document scenarios were also reported as passing during local testing. The expanded suite contains 25 automated cases; consult the verification log for the latest executed results.
+
+The enhancement tests cover exact duplicates, look-alike characters, leading zeros, matching invoice details, different suppliers, ambiguous dates, CSV headers, approved data, empty history, escaping, formula-like values, date formatting and multiple line items.
 
 ### Document Testing Scenarios
 
@@ -358,6 +396,8 @@ npx.cmd vitest run tests/validate.test.ts
 - Multipage documents.
 - Embedded unauthorized instructions.
 - Ambiguous date formats.
+
+Additional fictional duplicate samples are available for exercising look-alike numbers, leading zeros and matching payment details. Manual CSV testing should confirm that unapproved documents are excluded and that all line items are retained.
 
 Detailed testing methods, observed results and limitations are documented in the [Verification Log](VERIFICATION_LOG.md).
 
@@ -374,6 +414,7 @@ The test results do not establish production-level AI extraction accuracy.
 - Human confirmation is required.
 - Embedded document instructions must not be treated as approval authority.
 - Only fictional invoices should be used in the prototype.
+- CSV output uses quoting and formula-injection mitigation; it is not a guarantee of safety in every spreadsheet application.
 
 The application has not undergone a comprehensive production security assessment.
 
@@ -398,7 +439,9 @@ Questions relating to supplier formats, privacy, duplicate detection policies, a
 | Tax verification | Arithmetic is checked, but statutory tax eligibility is not independently verified |
 | Document size | Uploads are limited to the prototype's supported file size |
 | API dependency | AI extraction depends on Gemini availability and API quota |
-| Payment integration | No integration with actual banking or accounting systems |
+| Payment integration | CSV export is available, but there is no integration with actual banking or accounting systems |
+| CSV format | Invoice-level totals repeat per line item; accounting-system import mapping is unverified |
+| Heuristic duplicate detection | Similar invoice numbers and matching payment details may produce false warnings or miss other duplicate patterns |
 | Testing scope | The fictional test dataset is limited |
 
 InvoiceGuard is a demonstration prototype and is not intended to process real council payments without further development and security controls.
@@ -411,7 +454,7 @@ InvoiceGuard is a demonstration prototype and is not intended to process real co
 - Tamper-resistant audit records.
 - Integration with supplier databases.
 - Purchase order matching.
-- Integration with existing accounting systems.
+- Validated CSV import mapping and integration with existing accounting systems.
 - Improved image preprocessing.
 - Field-level extraction evidence.
 - Larger and more diverse testing datasets.
@@ -433,8 +476,9 @@ InvoiceGuard has been successfully deployed on Vercel.
 
 **Live Demo:** [InvoiceGuard](https://invoice-guard-girwwph74-ash-0745.vercel.app/)
 
-The application is intended for demonstration purposes.
-Only fictional invoice documents should be uploaded.
+The application is intended for demonstration purposes. Only fictional invoice documents should be uploaded.
+
+The original version has been deployed successfully. The latest enhancements should be built, pushed to GitHub and verified on the live deployment before submission. Vercel reads server-side environment variables from its project settings; the local API key file must not be committed.
 
 ## 19. Author
 
