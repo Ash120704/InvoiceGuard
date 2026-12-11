@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import type { Invoice } from "@/lib/types";
 import { validateInvoice } from "@/lib/validate";
+import { generateCSV } from "@/lib/csv";
 
 import {
   getApprovedInvoices,
@@ -185,6 +186,35 @@ function updateItem(
 
   setConfirmed(false);
   setApprovalMessage("");
+}
+function handleDownloadCSV() {
+
+  if (!historyReady || history.length === 0) {
+    return;
+  }
+
+  const csv = generateCSV(history);
+
+  const blob = new Blob(
+    ["\uFEFF", csv],
+    { type: "text/csv;charset=utf-8;" }
+  );
+
+  const url = URL.createObjectURL(blob);
+
+  const link = document.createElement("a");
+
+  link.href = url;
+
+  link.download = "approved-invoices.csv";
+
+  document.body.appendChild(link);
+
+  link.click();
+
+  document.body.removeChild(link);
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
   function handleApprove() {
 
@@ -523,7 +553,13 @@ function updateItem(
         <h2>
           Approval History ({history.length})
         </h2>
-
+<button
+  onClick={handleDownloadCSV}
+  disabled={!historyReady || history.length === 0}
+  style={{ marginBottom: "15px" }}
+>
+  Download Approved Invoices (CSV)
+</button>
         {history.length === 0 ? (
 
           <p>No approved invoices yet.</p>
